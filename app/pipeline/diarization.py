@@ -7,11 +7,6 @@ while some 3.x releases return a bare ``Annotation`` directly.
 
 import os
 
-import av
-import numpy as np
-import torch
-from pyannote.audio import Pipeline
-
 from app.config import get_huggingface_token, load_env
 
 RESAMPLE_RATE = 16000
@@ -44,6 +39,15 @@ def load_audio(path, sample_rate=RESAMPLE_RATE):
     Returns:
         A tuple of (waveform: torch.Tensor of shape (1, time), sample_rate).
     """
+    try:
+        import av
+        import numpy as np
+        import torch
+    except ImportError as exc:
+        raise RuntimeError(
+            "Local speaker diarization requires av, numpy, and torch."
+        ) from exc
+
     if not os.path.exists(path):
         raise FileNotFoundError(f"Audio file does not exist: {path}")
 
@@ -80,6 +84,13 @@ def get_pipeline():
     """Return a lazily-loaded diarization pipeline (loaded once)."""
     global _PIPELINE
     if _PIPELINE is None:
+        try:
+            from pyannote.audio import Pipeline
+        except ImportError as exc:
+            raise RuntimeError(
+                "Local speaker diarization requires pyannote.audio."
+            ) from exc
+
         print("Loading diarization model...")
         token = _get_huggingface_token()
         try:

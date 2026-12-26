@@ -149,6 +149,8 @@ class JobStatusResponse(BaseModel):
 class ApiStatusResponse(BaseModel):
     status: str
     llm_backend: str
+    stt_backend: str = "gemini"
+    stt_model: str = "gemini-helium"
     whisper_model: str
     diarization_model: str
     hf_token_configured: bool = False

@@ -5,22 +5,33 @@ import AppointmentCalendar from '../../components/patient/AppointmentCalendar';
 import DocumentUploader from '../../components/patient/DocumentUploader';
 import PreVisitAudioRecorder from '../../components/patient/PreVisitAudioRecorder';
 import { useAuth } from '../../context/AuthContext';
-import { ensurePatientReports } from '../../services/patientStore';
+import { ensurePatientReports, normalizePatientId } from '../../services/patientStore';
+import { savePatientDocument } from '../../services/documentArchive';
 
 export default function BookAppointment() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const [uploadedFiles, setUploadedFiles] = useState([]);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   // Every appointment and every subsequently-generated report is scoped to
   // the logged-in patient's identity.
-  const patientId = user?.email || 'guest-patient';
+  const patientId = normalizePatientId(user?.email);
 
-  const handleConfirmAppointment = () => {
+  const handleConfirmAppointment = async () => {
+    if (!patientId) {
+      navigate('/', { replace: true });
+      return;
+    }
+
+    setIsSaving(true);
+    setSaveError('');
+
     const newAppt = {
       id: Date.now(),
       patientId,
-      patientEmail: user?.email || '',
+      patientEmail: patientId,
       patientName: user?.name && user.name.trim() !== '' ? user.name : 'New Patient',
       time: '11:30 AM',
       condition: 'General Consultation',
@@ -30,38 +41,51 @@ export default function BookAppointment() {
 
     if (uploadedFiles.length > 0) {
       const todayLabel = new Date().toLocaleString('en-US', { month: 'short', day: '2-digit' });
-      const newDocs = uploadedFiles.map((file, index) => ({
-        id: Date.now() + index,
+      const newDocs = uploadedFiles.map((file) => ({
+        id: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`,
         name: file.name,
-        type: 'Lab Report',
+        type: file.type === 'application/pdf' || /\.pdf$/i.test(file.name)
+          ? 'PDF Document'
+          : file.type.startsWith('image/')
+            ? 'Image'
+            : 'Document',
         date: todayLabel,
-        patientEmail: user?.email,
+        patientEmail: patientId,
       }));
 
-      newAppt.documents = newDocs;
-
-      let existingDocs = [];
       try {
-        existingDocs = JSON.parse(localStorage.getItem('patient_uploaded_docs') || '[]');
+        await Promise.all(
+          uploadedFiles.map((file, index) => savePatientDocument(newDocs[index].id, file))
+        );
+
+        const existingDocs = JSON.parse(localStorage.getItem('patient_uploaded_docs') || '[]');
+        const allDocs = Array.isArray(existingDocs) ? existingDocs : [];
+        localStorage.setItem('patient_uploaded_docs', JSON.stringify([...allDocs, ...newDocs]));
       } catch (error) {
-        existingDocs = [];
+        console.error('Patient documents could not be saved to the local archive.', error);
+        setSaveError(error.message || 'Could not save the selected documents. Please try again.');
+        setIsSaving(false);
+        return;
       }
-      localStorage.setItem(
-        'patient_uploaded_docs',
-        JSON.stringify([...(Array.isArray(existingDocs) ? existingDocs : []), ...newDocs])
-      );
+      newAppt.documents = newDocs;
     }
 
-    const existingAppts = JSON.parse(localStorage.getItem('demo_appointments') || '[]');
-    localStorage.setItem(
-      'demo_appointments',
-      JSON.stringify([...(Array.isArray(existingAppts) ? existingAppts : []), newAppt])
-    );
+    try {
+      const existingAppts = JSON.parse(localStorage.getItem('demo_appointments') || '[]');
+      localStorage.setItem(
+        'demo_appointments',
+        JSON.stringify([...(Array.isArray(existingAppts) ? existingAppts : []), newAppt])
+      );
 
-    // New patients start with an EMPTY reports/history collection by default.
-    ensurePatientReports(patientId);
+      // New patients start with an EMPTY reports/history collection by default.
+      ensurePatientReports(patientId);
 
-    navigate('/patient/dashboard');
+      navigate('/patient/dashboard');
+    } catch (error) {
+      console.error('Appointment could not be saved.', error);
+      setSaveError(error.message || 'Could not save the appointment. Please try again.');
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -108,12 +132,20 @@ export default function BookAppointment() {
               <DocumentUploader onFilesChange={setUploadedFiles} />
             </div>
             <div className="flex-none flex justify-end">
-              <button 
+              <div className="w-full lg:w-auto">
+                {saveError && (
+                  <p role="alert" className="mb-3 text-sm font-medium text-red-600">
+                    {saveError}
+                  </p>
+                )}
+              <button
                 onClick={handleConfirmAppointment}
-                className="flex items-center justify-center w-full lg:w-auto px-10 py-4 bg-[#4F46E5] text-white font-semibold text-sm rounded-2xl shadow-[0_8px_20px_rgba(79,70,229,0.25)] hover:shadow-[0_12px_30px_rgba(79,70,229,0.4)] hover:-translate-y-1 transition-all duration-300"
+                disabled={isSaving}
+                className="flex items-center justify-center w-full lg:w-auto px-10 py-4 bg-[#4F46E5] text-white font-semibold text-sm rounded-2xl shadow-[0_8px_20px_rgba(79,70,229,0.25)] hover:shadow-[0_12px_30px_rgba(79,70,229,0.4)] hover:-translate-y-1 transition-all duration-300 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                Confirm Appointment <CheckCircle2 className="w-5 h-5 ml-2" />
+                {isSaving ? 'Saving...' : 'Confirm Appointment'} <CheckCircle2 className="w-5 h-5 ml-2" />
               </button>
+              </div>
             </div>
           </div>
 

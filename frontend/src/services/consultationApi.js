@@ -17,7 +17,8 @@ export const createConsultation = async (file, language, patientId, appointmentI
 
   const response = await api.post(ENDPOINTS.CONSULTATIONS, formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
-    timeout: 60000,
+    // The server starts processing after the full audio upload completes.
+    timeout: 0,
   });
   return response.data;
 };

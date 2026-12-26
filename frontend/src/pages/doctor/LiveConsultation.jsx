@@ -20,7 +20,7 @@ import {
   fetchActionSummary,
   formatError,
 } from '../../services/consultationApi';
-import { addReport } from '../../services/patientStore';
+import { addReport, normalizePatientId } from '../../services/patientStore';
 import { Server, ServerOff, FileText, CheckCircle, Activity, List, FileClock, XCircle } from 'lucide-react';
 
 const PROCESSING_STEPS = [
@@ -39,14 +39,18 @@ export default function LiveConsultation() {
   const navigate = useNavigate();
   const location = useLocation();
   const currentPatient = location.state?.patient ?? null;
-  const activePatientName = currentPatient?.patientName || 'Aarav Patel';
+  const activePatientName = currentPatient?.patientName || 'Patient';
+  const [unassignedPatientId] = useState(() => {
+    const visitId = window.crypto?.randomUUID?.()
+      || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    return `visit-${visitId}`;
+  });
   // Every voice submission/report is bound to this patient id so one
   // patient's data never leaks into another patient's session.
-  const patientId = (
+  const patientId = normalizePatientId(
     currentPatient?.patientId ||
     currentPatient?.patientEmail ||
-    (currentPatient?.id != null ? `patient-${currentPatient.id}` : '') ||
-    'guest-patient'
+    (currentPatient?.id != null ? `patient-${currentPatient.id}` : unassignedPatientId)
   );
   const appointmentId = currentPatient?.id != null ? String(currentPatient.id) : patientId;
   const {
@@ -65,7 +69,7 @@ export default function LiveConsultation() {
   const { isRecording, startRecording, stopRecording } = useAudioRecorder({
     onStop: (blob) => {
       if (blob && blob.size > 0) {
-        const file = new File([blob], 'consultation-recording.webm', { type: blob.type || 'audio/webm' });
+        const file = new File([blob], 'consultation-recording.wav', { type: blob.type || 'audio/wav' });
         runConsultation(file, 'Live recording');
       }
     },

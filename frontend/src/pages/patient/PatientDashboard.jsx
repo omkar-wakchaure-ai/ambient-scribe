@@ -3,7 +3,12 @@ import { useNavigate } from 'react-router-dom';
 import { CalendarPlus, FileText, LogOut, X, ChevronDown, ChevronUp } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext'; // Import the auth context
 import DocumentViewer from '../../components/doctor/DocumentViewer';
-import { getReports } from '../../services/patientStore';
+import {
+  getPatientMessages,
+  getReports,
+  markPatientMessageRead,
+  normalizePatientId,
+} from '../../services/patientStore';
 
 // Ensure your image path is correct
 import glassHeartImg from '../../assets/glass-heart.png';
@@ -16,7 +21,9 @@ export default function PatientDashboard() {
 
   const [documents, setDocuments] = useState([]);
   const [reports, setReports] = useState([]);
+  const [messages, setMessages] = useState([]);
   const [openReport, setOpenReport] = useState(null);
+  const [openMessage, setOpenMessage] = useState(null);
 
   const loadDocuments = () => {
     let uploaded = [];
@@ -26,12 +33,21 @@ export default function PatientDashboard() {
       uploaded = [];
     }
 
-    const patientEmail = user?.email;
+    const patientEmail = normalizePatientId(user?.email);
+    if (!patientEmail) {
+      setDocuments([]);
+      setReports([]);
+      setMessages([]);
+      return;
+    }
     setDocuments(
-      (Array.isArray(uploaded) ? uploaded : []).filter((document) => document.patientEmail === patientEmail)
+      (Array.isArray(uploaded) ? uploaded : []).filter(
+        (document) => normalizePatientId(document.patientEmail) === patientEmail
+      )
     );
     // Reports are strictly scoped to this patient's identity.
     setReports(getReports(patientEmail));
+    setMessages(getPatientMessages(patientEmail));
   };
 
   useEffect(() => {
@@ -41,6 +57,26 @@ export default function PatientDashboard() {
   useEffect(() => {
     if (showDocuments) loadDocuments();
   }, [showDocuments]);
+
+  useEffect(() => {
+    const handleStorage = (event) => {
+      if (event.key === 'medscribe_patient_messages') loadDocuments();
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, [user?.email]);
+
+  const handleOpenMessage = (message) => {
+    const patientEmail = normalizePatientId(user?.email);
+    const isOpening = openMessage !== message.id;
+    setOpenMessage(isOpening ? message.id : null);
+    if (isOpening && !message.readAt) {
+      markPatientMessageRead(patientEmail, message.id);
+      setMessages(getPatientMessages(patientEmail));
+    }
+  };
+
+  const unreadMessages = messages.filter((message) => !message.readAt).length;
 
   const getInitials = (name) => {
     if (!name) return 'U';
@@ -168,9 +204,14 @@ export default function PatientDashboard() {
               
               <button 
                 onClick={() => setShowDocuments(true)}
-                className="relative z-10 w-full py-4 bg-white/60 backdrop-blur-sm border border-[#E5E7EB] text-[#172033] font-semibold text-sm rounded-2xl hover:bg-white hover:border-[#D1D5DB] hover:shadow-sm transition-all duration-300"
+                className="relative z-10 flex w-full items-center justify-center py-4 bg-white/60 backdrop-blur-sm border border-[#E5E7EB] text-[#172033] font-semibold text-sm rounded-2xl hover:bg-white hover:border-[#D1D5DB] hover:shadow-sm transition-all duration-300"
               >
                 View Records
+                {unreadMessages > 0 && (
+                  <span className="ml-2 rounded-full bg-[#4F46E5] px-2 py-1 text-[10px] font-bold text-white">
+                    {unreadMessages} new
+                  </span>
+                )}
               </button>
             </div>
 
@@ -224,6 +265,50 @@ export default function PatientDashboard() {
               </button>
             </div>
             <div className="max-h-[55vh] overflow-y-auto p-4 space-y-4">
+              {messages.length > 0 && (
+                <section>
+                  <h4 className="text-sm font-bold text-[#172033] px-4 py-2 tracking-tight">
+                    Messages from your doctor
+                  </h4>
+                  <div className="space-y-2">
+                    {messages.map((message) => {
+                      const open = openMessage === message.id;
+                      return (
+                        <article
+                          key={message.id}
+                          className="overflow-hidden rounded-2xl border border-[#E0F2FE] bg-[#F5F9FF]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleOpenMessage(message)}
+                            className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
+                          >
+                            <span className="min-w-0">
+                              <span className="block truncate text-sm font-bold text-[#172033]">
+                                {message.doctorName || 'Your doctor'}
+                              </span>
+                              <span className="block text-[11px] font-medium text-[#64748B] mt-0.5">
+                                {new Date(message.createdAt).toLocaleString()}
+                              </span>
+                            </span>
+                            {!message.readAt && (
+                              <span className="flex-shrink-0 rounded-full bg-[#4F46E5] px-2 py-1 text-[10px] font-bold text-white">
+                                New
+                              </span>
+                            )}
+                          </button>
+                          {open && (
+                            <p className="whitespace-pre-wrap px-4 pb-4 text-sm leading-relaxed text-[#334155]">
+                              {message.message}
+                            </p>
+                          )}
+                        </article>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
               {/* Scoped SOAP reports */}
               {reports.length > 0 && (
                 <div>

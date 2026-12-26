@@ -1,8 +1,4 @@
-"""Speaker-tagged transcript generation.
-
-Combines faster-whisper transcription and pyannote diarization using
-timestamp-overlap alignment, then merges consecutive same-speaker segments.
-"""
+"""Speaker-tagged transcripts from Gemini or local Whisper + pyannote."""
 
 import os
 
@@ -149,10 +145,11 @@ def merge_segments(whisper_segments, diarization_segments):
 
 def process_audio(audio_file, language=None, _whisper_segments=None,
                   _diarization_segments=None, on_progress=None):
-    """Run the full audio pipeline on a file.
+    """Transcribe and speaker-label an audio file.
 
-    Steps: transcription -> diarization -> timestamp alignment -> speaker
-    assignment -> consecutive speaker merging.
+    Gemini returns speaker labels with its transcript and skips local
+    diarization. The optional local Whisper backend uses pyannote and
+    timestamp-overlap alignment.
 
     Diarization is best-effort: if the Hugging Face token is missing, the
     model cannot be downloaded, or the API rate-limits/returns a connection
@@ -163,8 +160,7 @@ def process_audio(audio_file, language=None, _whisper_segments=None,
 
     Args:
         audio_file: Path to the audio file.
-        language: Optional ISO language code for transcription. Defaults to
-            None (Whisper auto-detects, good for Hinglish).
+        language: Optional ISO language code for transcription.
         _whisper_segments: Optional pre-computed transcription (used by
             tests to avoid re-running Whisper).
         _diarization_segments: Optional pre-computed diarization (used by
@@ -199,6 +195,25 @@ def process_audio(audio_file, language=None, _whisper_segments=None,
     if not _whisper_segments:
         raise TranscriptionError(
             f"Transcription produced no segments for {audio_file}"
+        )
+
+    if all(
+        isinstance(segment.get("speaker"), str)
+        and segment["speaker"].strip()
+        for segment in _whisper_segments
+    ):
+        _report("Using transcript speaker labels", 45)
+        return merge_consecutive(
+            [
+                {
+                    "speaker": segment["speaker"].strip(),
+                    "start": float(segment["start"]),
+                    "end": float(segment["end"]),
+                    "text": (segment.get("text") or "").strip(),
+                }
+                for segment in _whisper_segments
+                if (segment.get("text") or "").strip()
+            ]
         )
 
     if _diarization_segments is None:

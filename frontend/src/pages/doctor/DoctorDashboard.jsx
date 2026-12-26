@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Activity, Clock, Users, FileText, LogOut } from 'lucide-react';
 import AppointmentCard from '../../components/doctor/AppointmentCard';
 import { useAuth } from '../../context/AuthContext'; // Import the auth context
+import { normalizePatientId } from '../../services/patientStore';
 
 // Ensure you save the new generated image in this location
 import glassStethoscopeImg from '../../assets/glass-stethoscope.png';
@@ -13,29 +14,41 @@ export default function DoctorDashboard() {
   const [isDropdownOpen, setIsDropdownOpen] = useState(false); // State for the dropdown
 
   const readAppointments = () => {
-    const defaultAppts = [
-      { id: 1, patientId: "patient-1", patientName: "Aarav Patel", time: "10:00 AM", condition: "Viral Fever (Follow-up)", isNext: true, status: "SCHEDULED", patientEmail: "aarav@example.com" },
-      { id: 2, patientId: "patient-2", patientName: "Priya Sharma", time: "10:30 AM", condition: "Routine Checkup", isNext: false, status: "SCHEDULED", patientEmail: "priya@example.com" }
-    ];
-
     const storedAppointments = localStorage.getItem('demo_appointments');
     let localAppts = [];
     try {
       localAppts = JSON.parse(storedAppointments || '[]');
     } catch (error) {
+      console.warn('Saved appointments were invalid; showing an empty schedule.', error);
       localAppts = [];
     }
 
-    if (storedAppointments === null || !Array.isArray(localAppts)) {
-      localStorage.setItem('demo_appointments', JSON.stringify(defaultAppts));
-      return defaultAppts;
+    if (!Array.isArray(localAppts)) {
+      localStorage.setItem('demo_appointments', '[]');
+      return [];
     }
-    // Normalize legacy appointments (books created before statuses existed).
-    return localAppts.map((appt) => ({
+
+    const appointments = localAppts.filter((appt) => {
+      const patientId = normalizePatientId(appt.patientId);
+      const patientEmail = normalizePatientId(appt.patientEmail);
+      const patientName = normalizePatientId(appt.patientName);
+      const isDemoPatientOne = patientId === 'patient-1'
+        && (patientEmail === 'aarav@example.com' || patientName === 'aarav patel');
+      const isDemoPatientTwo = patientId === 'patient-2'
+        && (patientEmail === 'priya@example.com' || patientName === 'priya sharma');
+      return !isDemoPatientOne && !isDemoPatientTwo;
+    }).map((appt) => ({
       ...appt,
       status: appt.status || 'SCHEDULED',
-      patientId: appt.patientId || (appt.patientEmail ? appt.patientEmail : `patient-${appt.id}`),
+      patientEmail: normalizePatientId(appt.patientEmail),
+      patientId: normalizePatientId(
+        appt.patientId || appt.patientEmail || `patient-${appt.id}`
+      ),
     }));
+    if (appointments.length !== localAppts.length) {
+      localStorage.setItem('demo_appointments', JSON.stringify(appointments));
+    }
+    return appointments;
   };
 
   const readCompletedCount = () => {

@@ -73,7 +73,7 @@ export default function DocumentUploader({ onFilesChange }) {
           ))}
           <p className="flex items-center justify-center text-[11px] font-semibold text-[#16A34A]">
             <CheckCircle2 className="w-3.5 h-3.5 mr-1.5" />
-            {files.length} {files.length === 1 ? 'file' : 'files'} attached locally
+            {files.length} {files.length === 1 ? 'file' : 'files'} selected; saved in this browser when confirmed
           </p>
         </div>
       )}

@@ -1,9 +1,9 @@
-# Audio pipeline (Person A)
-faster-whisper
-pyannote.audio
-torch
-torchaudio
-av
+# Gemini audio transcription
+google-genai>=1.0.0
+httpx2>=2.0.0,<3.0.0
+
+# Optional local audio decoding
+av>=11,<19
 
 # Clinical intelligence (Person B)
 groq>=0.11.0
@@ -14,3 +14,5 @@ python-dotenv>=1.0.0
 fastapi
 uvicorn[standard]
 python-multipart
+pymongo[srv]
+python-dotenv

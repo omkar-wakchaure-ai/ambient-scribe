@@ -21,6 +21,12 @@ from typing import Optional
 
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form
 
+from app.database import (
+    DatabaseUnavailableError,
+    get_persisted_record,
+    list_patient_records,
+    persist_completed_record,
+)
 from app.jobs.job_manager import job_manager
 from app.models.schemas import (
     TranscriptRequest,
@@ -109,7 +115,7 @@ async def create_consultation(
             audio_path, language=language or None, on_progress=report
         )
 
-    job_manager.run_async(job_id, worker)
+    job_manager.run_async(job_id, worker, on_completed=persist_completed_record)
     return {
         "job_id": job_id,
         "status": "queued",
@@ -158,11 +164,21 @@ def action_summary_endpoint(req: ExtractionRequest):
 @router.get("/status", response_model=ApiStatusResponse)
 def api_status():
     from app.models.llm_client import BACKEND
-    from app.config import is_huggingface_token_configured
+    from app.config import is_huggingface_token_configured, load_env
+
+    load_env()
+    stt_backend = os.environ.get("STT_BACKEND", "gemini").strip().lower()
+    stt_model = (
+        os.environ.get("GEMINI_MODEL", "gemini-helium")
+        if stt_backend == "gemini"
+        else os.environ.get("WHISPER_MODEL", "small")
+    )
 
     return {
         "status": "ok",
         "llm_backend": BACKEND,
+        "stt_backend": stt_backend,
+        "stt_model": stt_model,
         "whisper_model": os.environ.get("WHISPER_MODEL", "small"),
         "diarization_model": os.environ.get(
             "DIARIZATION_MODEL", "pyannote/speaker-diarization-3.1"
@@ -173,9 +189,7 @@ def api_status():
 
 @router.get("/status/{job_id}", response_model=JobStatusResponse)
 def job_status(job_id: str):
-    job = job_manager.get(job_id)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
+    job = _get_job(job_id)
     return JobStatusResponse(**job)
 
 
@@ -185,6 +199,11 @@ def job_status(job_id: str):
 
 def _get_job(job_id: str) -> dict:
     job = job_manager.get(job_id)
+    if job is None:
+        try:
+            job = get_persisted_record(job_id)
+        except DatabaseUnavailableError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
     return job
@@ -283,8 +302,24 @@ def patient_consultations(patient_id: str):
     the doctor's patient-history reports section and the patient's own
     records view.
     """
+    try:
+        stored_jobs = list_patient_records(patient_id)
+    except DatabaseUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    jobs_by_id = {
+        job["job_id"]: job
+        for job in job_manager.list_for_patient(patient_id)
+    }
+    for job in stored_jobs:
+        jobs_by_id.setdefault(job["job_id"], job)
+
     reports = []
-    for job in job_manager.list_for_patient(patient_id):
+    for job in sorted(
+        jobs_by_id.values(),
+        key=lambda item: item.get("updated_at", 0),
+        reverse=True,
+    ):
         result = job.get("result") or {}
         reports.append(
             PatientConsultationReport(
