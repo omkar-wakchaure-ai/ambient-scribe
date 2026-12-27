@@ -1,4 +1,7 @@
 export const ENDPOINTS = {
+  DOCTOR_LOGIN: '/auth/doctor/login',
+  PATIENT_LOGIN: '/auth/patient/login',
+  AUTH_ME: '/auth/me',
   STATUS: '/status',
   CONSULTATIONS: '/consultations',
   JOB_STATUS: (jobId) => `/status/${jobId}`,
@@ -7,4 +10,6 @@ export const ENDPOINTS = {
   SOAP_NOTE: (jobId) => `/soap-note/${jobId}`,
   ACTION_SUMMARY: (jobId) => `/action-summary/${jobId}`,
   PATIENT_CONSULTATIONS: (patientId) => `/patients/${encodeURIComponent(patientId)}/consultations`,
+  PATIENT_VISITS: '/patient/visits',
+  COMPLETE_CONSULTATION: (jobId) => `/consultations/${jobId}/complete`,
 };

@@ -1,10 +1,11 @@
-"""Shared MongoDB connection and persistence for completed consultations."""
+"""Shared MongoDB persistence for consultation visit records."""
 
 import os
+import time
 from typing import Optional
 
 from fastapi.encoders import jsonable_encoder
-from pymongo import MongoClient
+from pymongo import MongoClient, ReturnDocument
 from pymongo.errors import PyMongoError
 
 from app.config import load_env
@@ -27,22 +28,99 @@ class DatabaseUnavailableError(RuntimeError):
     """Raised when a configured MongoDB instance cannot serve a request."""
 
 
-def persist_completed_record(job: dict) -> None:
-    """Upsert one completed consultation, keyed by its stable job ID."""
+def _require_mongodb() -> None:
     if not MONGODB_URI:
         raise DatabaseUnavailableError(
-            "MONGODB_URI is not configured; completed records cannot be stored."
+            "MONGODB_URI is not configured; consultation records cannot be stored."
         )
-    if job.get("status") != "completed" or not job.get("job_id"):
-        raise ValueError("Only completed jobs with a job_id can be persisted.")
+
+
+def create_in_progress_record(job: dict) -> None:
+    """Create the MongoDB visit record before its audio pipeline starts."""
+    _require_mongodb()
+    if not job.get("job_id"):
+        raise ValueError("A job_id is required to persist a consultation.")
 
     document = jsonable_encoder(job)
     document["_id"] = job["job_id"]
+    document["job_status"] = document.pop("status", "queued")
+    document["status"] = "in_progress"
     try:
-        records_collection.replace_one({"_id": job["job_id"]}, document, upsert=True)
+        records_collection.replace_one(
+            {"_id": job["job_id"]}, document, upsert=True
+        )
     except PyMongoError as exc:
         raise DatabaseUnavailableError(
-            "Could not save the completed consultation to MongoDB."
+            "Could not create the consultation record in MongoDB."
+        ) from exc
+
+
+def persist_completed_record(job: dict) -> None:
+    """Persist pipeline results without completing the doctor's visit."""
+    _require_mongodb()
+    if job.get("status") != "completed" or not job.get("job_id"):
+        raise ValueError("Only completed pipeline jobs with a job_id can be persisted.")
+
+    document = jsonable_encoder(job)
+    document.pop("status", None)
+    document["job_status"] = "completed"
+    document["updated_at"] = time.time()
+    try:
+        records_collection.update_one(
+            {"_id": job["job_id"]},
+            {
+                "$set": document,
+                "$setOnInsert": {"status": "in_progress"},
+            },
+            upsert=True,
+        )
+    except PyMongoError as exc:
+        raise DatabaseUnavailableError(
+            "Could not save consultation results to MongoDB."
+        ) from exc
+
+
+def complete_patient_visit(job_id: str, access_code_hash: str) -> bool:
+    """Mark a processed visit complete and store its one-time code hash."""
+    _require_mongodb()
+    now = time.time()
+    try:
+        result = records_collection.update_one(
+            {"_id": job_id, "job_status": "completed"},
+            {
+                "$set": {
+                    "status": "completed",
+                    "visit_status": "completed",
+                    "patient_access_code_hash": access_code_hash,
+                    "completed_at": now,
+                    "updated_at": now,
+                }
+            },
+        )
+    except PyMongoError as exc:
+        raise DatabaseUnavailableError(
+            "Could not complete the consultation in MongoDB."
+        ) from exc
+    return result.matched_count > 0
+
+
+def consume_patient_visit_code(patient_key: str, code_hash: str) -> Optional[dict]:
+    """Atomically consume one code attached to a completed visit."""
+    _require_mongodb()
+    try:
+        return records_collection.find_one_and_update(
+            {
+                "patient_key": patient_key,
+                "status": "completed",
+                "patient_access_code_hash": code_hash,
+            },
+            {"$unset": {"patient_access_code_hash": ""}},
+            projection={"_id": 0, "patient_id": 1},
+            return_document=ReturnDocument.BEFORE,
+        )
+    except PyMongoError as exc:
+        raise DatabaseUnavailableError(
+            "Could not verify the patient visit code in MongoDB."
         ) from exc
 
 
@@ -58,6 +136,8 @@ def get_persisted_record(job_id: str) -> Optional[dict]:
         ) from exc
     if document is not None:
         document.pop("_id", None)
+        document["visit_status"] = document.get("status")
+        document["status"] = document.get("job_status", document.get("status"))
     return document
 
 
@@ -75,4 +155,34 @@ def list_patient_records(patient_id: str) -> list[dict]:
         ) from exc
     for document in documents:
         document.pop("_id", None)
+    return documents
+
+
+def list_completed_patient_visits(patient_key: str, patient_id: str) -> list[dict]:
+    """Return completed result fields for one patient identity and name key."""
+    _require_mongodb()
+    try:
+        documents = list(
+            records_collection.find(
+                {
+                    "patient_key": patient_key,
+                    "patient_id": patient_id,
+                    "status": "completed",
+                },
+                {
+                    "_id": 0,
+                    "job_id": 1,
+                    "patient_first_name": 1,
+                    "patient_last_name": 1,
+                    "status": 1,
+                    "completed_at": 1,
+                    "result.soap_note": 1,
+                    "result.actions": 1,
+                },
+            ).sort("completed_at", -1)
+        )
+    except PyMongoError as exc:
+        raise DatabaseUnavailableError(
+            "Could not read completed patient visits from MongoDB."
+        ) from exc
     return documents

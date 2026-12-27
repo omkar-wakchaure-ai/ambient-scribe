@@ -9,7 +9,8 @@ import BookAppointment from './pages/patient/BookAppointment';
 import { useAuth } from './context/AuthContext';
 
 function RoleRoute({ role, children }) {
-  const { user } = useAuth();
+  const { user, isLoading } = useAuth();
+  if (isLoading) return null;
   if (!user) return <Navigate to="/" replace />;
   if (user.role !== role) {
     return <Navigate to={user.role === 'doctor' ? '/doctor/dashboard' : '/patient/dashboard'} replace />;

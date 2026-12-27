@@ -5,10 +5,10 @@ import { useAuth } from '../../context/AuthContext'; // Import the auth context
 import DocumentViewer from '../../components/doctor/DocumentViewer';
 import {
   getPatientMessages,
-  getReports,
   markPatientMessageRead,
   normalizePatientId,
 } from '../../services/patientStore';
+import { fetchPatientVisits, formatError } from '../../services/consultationApi';
 
 // Ensure your image path is correct
 import glassHeartImg from '../../assets/glass-heart.png';
@@ -21,6 +21,8 @@ export default function PatientDashboard() {
 
   const [documents, setDocuments] = useState([]);
   const [reports, setReports] = useState([]);
+  const [reportsLoading, setReportsLoading] = useState(true);
+  const [reportsError, setReportsError] = useState('');
   const [messages, setMessages] = useState([]);
   const [openReport, setOpenReport] = useState(null);
   const [openMessage, setOpenMessage] = useState(null);
@@ -36,7 +38,6 @@ export default function PatientDashboard() {
     const patientEmail = normalizePatientId(user?.email);
     if (!patientEmail) {
       setDocuments([]);
-      setReports([]);
       setMessages([]);
       return;
     }
@@ -45,14 +46,43 @@ export default function PatientDashboard() {
         (document) => normalizePatientId(document.patientEmail) === patientEmail
       )
     );
-    // Reports are strictly scoped to this patient's identity.
-    setReports(getReports(patientEmail));
     setMessages(getPatientMessages(patientEmail));
   };
 
   useEffect(() => {
     loadDocuments();
   }, [user?.email]);
+
+  useEffect(() => {
+    let active = true;
+    setReportsLoading(true);
+    setReportsError('');
+    fetchPatientVisits()
+      .then(({ visits = [] }) => {
+        if (!active) return;
+        const completedVisits = Array.isArray(visits)
+          ? visits.filter((visit) => visit.status === 'completed')
+          : [];
+        setReports(completedVisits.map((visit) => ({
+          id: visit.job_id,
+          jobId: visit.job_id,
+          date: visit.completed_at
+            ? new Date(visit.completed_at * 1000).toLocaleString()
+            : 'Completed visit',
+          soap_note: visit.soap_summary || '',
+          actions: visit.actions || {},
+        })));
+      })
+      .catch((error) => {
+        if (active) setReportsError(formatError(error));
+      })
+      .finally(() => {
+        if (active) setReportsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.patient_key]);
 
   useEffect(() => {
     if (showDocuments) loadDocuments();
@@ -310,11 +340,15 @@ export default function PatientDashboard() {
               )}
 
               {/* Scoped SOAP reports */}
-              {reports.length > 0 && (
-                <div>
-                  <h4 className="text-sm font-bold text-[#172033] px-4 py-2 tracking-tight">Consultation Reports</h4>
-                  <div className="space-y-2">
-                    {reports.map((report) => {
+              <div>
+                <h4 className="text-sm font-bold text-[#172033] px-4 py-2 tracking-tight">Completed Visit Results</h4>
+                {reportsLoading && <p className="px-4 py-2 text-sm text-[#64748B]">Loading your visits…</p>}
+                {reportsError && <p role="alert" className="px-4 py-2 text-sm text-red-700">{reportsError}</p>}
+                {!reportsLoading && !reportsError && reports.length === 0 && (
+                  <p className="px-4 py-2 text-sm text-[#64748B]">No completed visits are available.</p>
+                )}
+                <div className="space-y-2">
+                  {reports.map((report) => {
                       const rid = report.id || report.jobId || report.date;
                       const open = openReport === rid;
                       return (
@@ -324,7 +358,7 @@ export default function PatientDashboard() {
                             className="w-full flex items-center justify-between px-4 py-3 text-left"
                           >
                             <div className="min-w-0">
-                              <p className="text-sm font-bold text-[#172033] truncate">SOAP Consultation Report</p>
+                              <p className="text-sm font-bold text-[#172033] truncate">Visit summary</p>
                               <p className="text-[11px] font-medium text-[#64748B] mt-0.5">
                                 {report.date} · {report.jobId ? `Job ${report.jobId}` : 'saved locally'}
                               </p>
@@ -344,10 +378,9 @@ export default function PatientDashboard() {
                           )}
                         </div>
                       );
-                    })}
-                  </div>
+                  })}
                 </div>
-              )}
+              </div>
 
               <DocumentViewer
                 documents={documents}

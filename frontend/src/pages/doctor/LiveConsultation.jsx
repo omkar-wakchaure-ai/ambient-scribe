@@ -18,6 +18,7 @@ import {
   fetchTranscript,
   fetchSoapNote,
   fetchActionSummary,
+  completeConsultation,
   formatError,
 } from '../../services/consultationApi';
 import { addReport, normalizePatientId } from '../../services/patientStore';
@@ -39,7 +40,18 @@ export default function LiveConsultation() {
   const navigate = useNavigate();
   const location = useLocation();
   const currentPatient = location.state?.patient ?? null;
-  const activePatientName = currentPatient?.patientName || 'Patient';
+  const nameParts = (currentPatient?.patientName || '').trim().split(/\s+/).filter(Boolean);
+  const patientFirstName = currentPatient?.patientFirstName
+    || currentPatient?.patient_first_name
+    || currentPatient?.firstName
+    || nameParts[0]
+    || '';
+  const patientLastName = currentPatient?.patientLastName
+    || currentPatient?.patient_last_name
+    || currentPatient?.lastName
+    || nameParts.slice(1).join(' ')
+    || '';
+  const activePatientName = [patientFirstName, patientLastName].filter(Boolean).join(' ') || 'Patient';
   const [unassignedPatientId] = useState(() => {
     const visitId = window.crypto?.randomUUID?.()
       || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -84,6 +96,9 @@ export default function LiveConsultation() {
   const [backendOnline, setBackendOnline] = useState(null);
   const [backendChecked, setBackendChecked] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
+  const [isSavingVisit, setIsSavingVisit] = useState(false);
+  const [visitSaveError, setVisitSaveError] = useState('');
+  const [visitAccessCode, setVisitAccessCode] = useState('');
 
   const tabs = [
     { id: 'transcript', label: 'Transcript', icon: FileClock },
@@ -106,12 +121,24 @@ export default function LiveConsultation() {
   };
 
   const runConsultation = async (audioFile, sourceName) => {
+    if (!patientFirstName.trim() || !patientLastName.trim()) {
+      setError('Select a patient with both a first and last name before starting the visit.');
+      setStatus('error');
+      return;
+    }
     setError(null);
     setClinicalData(null);
     setStatus('uploading');
     setIsUploading(true);
     try {
-      const uploaded = await createConsultation(audioFile, language, patientId, appointmentId);
+      const uploaded = await createConsultation(
+        audioFile,
+        language,
+        patientId,
+        appointmentId,
+        patientFirstName,
+        patientLastName
+      );
       const id = uploaded.job_id;
       setJobId(id);
       setProgress({ step: 'Processing audio', percent: 1 });
@@ -185,54 +212,62 @@ export default function LiveConsultation() {
     }
   };
 
-  const handleEndVisit = () => {
-    // 1) Save the finished consultation to THIS patient's medical reports so
-    //    it appears on the patient profile / patient records view.
-    if (patientId && clinicalData) {
-      addReport(patientId, {
-        id: `${clinicalData.jobId || Date.now()}`,
-        jobId: clinicalData.jobId || null,
-        patientId,
-        appointmentId: appointmentId || null,
-        date: new Date().toLocaleString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
-        soap_note: clinicalData.soap_note || '',
-        extraction: clinicalData.extraction || {},
-        actions: clinicalData.actions || {},
-        segments: clinicalData.segments || [],
-      });
-    }
-
-    // 2) Mark the appointment COMPLETED (kept in storage, but the dashboard
-    //    grid filters COMPLETED out of "Upcoming Appointments").
-    let appts = [];
+  const handleEndVisit = async () => {
+    setIsSavingVisit(true);
+    setVisitSaveError('');
     try {
-      appts = JSON.parse(localStorage.getItem('demo_appointments') || '[]');
-    } catch (error) {
-      appts = [];
+      if (!clinicalData?.jobId) {
+        throw new Error('The processed visit has no job ID and cannot be saved.');
+      }
+      const savedVisit = await completeConsultation(clinicalData.jobId);
+      setVisitAccessCode(savedVisit.patient_visit_code);
+
+      // Save the finished consultation to this patient's local history.
+      if (patientId && clinicalData) {
+        addReport(patientId, {
+          id: `${clinicalData.jobId || Date.now()}`,
+          jobId: clinicalData.jobId || null,
+          patientId,
+          appointmentId: appointmentId || null,
+          date: new Date().toLocaleString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
+          soap_note: clinicalData.soap_note || '',
+          extraction: clinicalData.extraction || {},
+          actions: clinicalData.actions || {},
+          segments: clinicalData.segments || [],
+        });
+      }
+
+      let appts = [];
+      try {
+        appts = JSON.parse(localStorage.getItem('demo_appointments') || '[]');
+      } catch (error) {
+        appts = [];
+      }
+      appts = Array.isArray(appts) ? appts : [];
+
+      let currentId = currentPatient?.id;
+      if (currentId === undefined && appts.length > 0) {
+        currentId = appts[0].id;
+      }
+      if (currentId === undefined) {
+        currentId = appointmentId;
+      }
+
+      const updated = appts.map((a) => (
+        String(a.id) === String(currentId)
+          ? { ...a, status: 'COMPLETED', patientId: a.patientId || patientId }
+          : a
+      ));
+      localStorage.setItem('demo_appointments', JSON.stringify(updated));
+
+      const completed = parseInt(localStorage.getItem('completed_notes_count') || '8', 10);
+      localStorage.setItem('completed_notes_count', String(Number.isFinite(completed) ? completed + 1 : 9));
+      window.dispatchEvent(new Event('consultationCompleted'));
+    } catch (err) {
+      setVisitSaveError(formatError(err));
+    } finally {
+      setIsSavingVisit(false);
     }
-    appts = Array.isArray(appts) ? appts : [];
-
-    let currentId = currentPatient?.id;
-    if (currentId === undefined && appts.length > 0) {
-      currentId = appts[0].id;
-    }
-    if (currentId === undefined) {
-      currentId = appointmentId;
-    }
-
-    const updated = appts.map((a) => (
-      String(a.id) === String(currentId)
-        ? { ...a, status: 'COMPLETED', patientId: a.patientId || patientId }
-        : a
-    ));
-    localStorage.setItem('demo_appointments', JSON.stringify(updated));
-
-    // 3) Increment the Completed Notes stat on the dashboard.
-    const completed = parseInt(localStorage.getItem('completed_notes_count') || '8', 10);
-    localStorage.setItem('completed_notes_count', String(Number.isFinite(completed) ? completed + 1 : 9));
-    window.dispatchEvent(new Event('consultationCompleted'));
-
-    navigate('/doctor/dashboard');
   };
 
   const renderContent = () => {
@@ -388,9 +423,10 @@ export default function LiveConsultation() {
             <Button
               variant="primary"
               icon={CheckCircle}
+              isLoading={isSavingVisit}
               onClick={handleEndVisit}
             >
-              End Visit
+              {isSavingVisit ? 'Saving visit…' : 'End Visit'}
             </Button>
           )}
         </div>
@@ -403,7 +439,41 @@ export default function LiveConsultation() {
         </div>
       )}
 
+      {visitSaveError && (
+        <p role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          Could not save the visit: {visitSaveError}
+        </p>
+      )}
+
       {renderContent()}
+
+      {visitAccessCode && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="visit-code-title"
+            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <h2 id="visit-code-title" className="text-lg font-bold text-[#172033]">
+              Visit saved
+            </h2>
+            <p className="mt-2 text-sm text-[#64748B]">
+              Give this one-time code directly to {activePatientName}. They will need it with their first and last name to sign in.
+            </p>
+            <p className="mt-4 rounded-xl bg-[#F1F5F9] px-4 py-3 text-center font-mono text-lg font-bold tracking-widest text-[#172033]">
+              {visitAccessCode}
+            </p>
+            <Button
+              variant="primary"
+              className="mt-5 w-full"
+              onClick={() => navigate('/doctor/dashboard')}
+            >
+              Done
+            </Button>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

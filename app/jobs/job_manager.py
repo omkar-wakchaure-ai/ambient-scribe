@@ -22,14 +22,24 @@ class JobManager:
         self._jobs = {}
         self._lock = threading.Lock()
 
-    def create_job(self, patient_id: Optional[str] = None,
-                   appointment_id: Optional[str] = None) -> tuple[str, dict]:
+    def create_job(
+        self,
+        patient_id: Optional[str] = None,
+        appointment_id: Optional[str] = None,
+        patient_first_name: Optional[str] = None,
+        patient_last_name: Optional[str] = None,
+        patient_key: Optional[str] = None,
+    ) -> tuple[str, dict]:
         job_id = uuid.uuid4().hex[:12]
         job = {
             "job_id": job_id,
             "patient_id": patient_id,
             "appointment_id": appointment_id,
+            "patient_first_name": patient_first_name,
+            "patient_last_name": patient_last_name,
+            "patient_key": patient_key,
             "status": "queued",
+            "visit_status": "in_progress",
             "progress": 0,
             "step": "Queued",
             "result": None,
@@ -49,6 +59,7 @@ class JobManager:
         step: Optional[str] = None,
         result: Optional[dict] = None,
         error: Optional[str] = None,
+        visit_status: Optional[str] = None,
     ):
         with self._lock:
             job = self._jobs.get(job_id)
@@ -64,6 +75,8 @@ class JobManager:
                 job["result"] = result
             if error is not None:
                 job["error"] = error
+            if visit_status is not None:
+                job["visit_status"] = visit_status
             job["updated_at"] = time.time()
 
     def get(self, job_id: str) -> Optional[dict]:

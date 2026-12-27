@@ -12,11 +12,25 @@ export default function useApi() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
 
-  const postAudio = async (file) => {
+  const postAudio = async (
+    file,
+    language,
+    patientId,
+    appointmentId,
+    patientFirstName,
+    patientLastName
+  ) => {
     setIsLoading(true);
     setError(null);
     try {
-      const uploaded = await createConsultation(file);
+      const uploaded = await createConsultation(
+        file,
+        language,
+        patientId,
+        appointmentId,
+        patientFirstName,
+        patientLastName
+      );
       return uploaded;
     } catch (err) {
       const friendly = formatError(err);

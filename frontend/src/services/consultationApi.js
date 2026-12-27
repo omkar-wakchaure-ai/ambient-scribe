@@ -8,16 +8,28 @@ export const checkBackendStatus = async () => {
 
 // Upload audio and create a background consultation job, strictly bound to
 // the supplied patient_id so results can never leak across patients.
-export const createConsultation = async (file, language, patientId, appointmentId) => {
+export const createConsultation = async (
+  file,
+  language,
+  patientId,
+  appointmentId,
+  patientFirstName,
+  patientLastName
+) => {
   const normalizedPatientId = patientId == null ? '' : String(patientId).trim();
   if (!normalizedPatientId) {
     throw new Error('A patient must be selected before submitting a consultation.');
+  }
+  if (!patientFirstName?.trim() || !patientLastName?.trim()) {
+    throw new Error('Patient first and last names are required for a visit.');
   }
 
   const formData = new FormData();
   formData.append('file', file);
   if (language) formData.append('language', language);
   formData.append('patient_id', normalizedPatientId);
+  formData.append('patient_first_name', patientFirstName.trim());
+  formData.append('patient_last_name', patientLastName.trim());
   if (appointmentId) formData.append('appointment_id', appointmentId);
 
   const response = await api.post(ENDPOINTS.CONSULTATIONS, formData, {
@@ -25,6 +37,16 @@ export const createConsultation = async (file, language, patientId, appointmentI
     // The server starts processing after the full audio upload completes.
     timeout: 0,
   });
+  return response.data;
+};
+
+export const completeConsultation = async (jobId) => {
+  const response = await api.post(ENDPOINTS.COMPLETE_CONSULTATION(jobId));
+  return response.data;
+};
+
+export const fetchPatientVisits = async () => {
+  const response = await api.get(ENDPOINTS.PATIENT_VISITS);
   return response.data;
 };
 
@@ -77,6 +99,8 @@ export const formatError = getErrorMessage;
 export default {
   checkBackendStatus,
   createConsultation,
+  completeConsultation,
+  fetchPatientVisits,
   pollConsultation,
   fetchTranscript,
   fetchSoapNote,

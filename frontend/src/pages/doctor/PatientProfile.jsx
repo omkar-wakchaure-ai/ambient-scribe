@@ -25,6 +25,17 @@ export default function PatientProfile() {
   const { user } = useAuth();
   const patient = location.state?.patient ?? {};
   const patientName = patient.patientName || 'Unknown Patient';
+  const patientNameParts = (patient.patientName || '').trim().split(/\s+/).filter(Boolean);
+  const patientFirstName = patient.patientFirstName
+    || patient.patient_first_name
+    || patient.firstName
+    || patientNameParts[0]
+    || '';
+  const patientLastName = patient.patientLastName
+    || patient.patient_last_name
+    || patient.lastName
+    || patientNameParts.slice(1).join(' ')
+    || '';
   // Strictly patient-scoped: reports and the pre-visit note are keyed by
   // patientId so another patient's data can never render on this profile.
   const patientId = normalizePatientId(
@@ -151,7 +162,9 @@ export default function PatientProfile() {
         audioFile,
         undefined,
         patientId,
-        patient.id ? String(patient.id) : undefined
+        patient.id ? String(patient.id) : undefined,
+        patientFirstName,
+        patientLastName
       );
       const job = await pollConsultation(uploaded.job_id, null, patientId);
       if (job.status !== 'completed') {

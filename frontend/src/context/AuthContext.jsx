@@ -1,49 +1,60 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import api, { setAuthToken } from '../services/api';
+import { ENDPOINTS } from '../services/endpoints';
 
 const AuthContext = createContext(null);
 
-const normalizeEmail = (email) => (
-  typeof email === 'string' ? email.trim().toLowerCase() : ''
-);
-
 export const AuthProvider = ({ children }) => {
-  const [user, setUser] = useState(() => {
-    const storedUser = localStorage.getItem('user');
-    if (!storedUser) return null;
-    try {
-      const parsedUser = JSON.parse(storedUser);
-      const email = normalizeEmail(parsedUser.email);
-      if (!email || !['doctor', 'patient'].includes(parsedUser.role)) {
-        localStorage.removeItem('user');
-        return null;
-      }
-      const normalizedUser = { ...parsedUser, email };
-      localStorage.setItem('user', JSON.stringify(normalizedUser));
-      return normalizedUser;
-    } catch (error) {
-      console.warn('Saved login data was invalid; signing out.', error);
-      localStorage.removeItem('user');
-      return null;
+  const [user, setUser] = useState(null);
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    const token = sessionStorage.getItem('access_token');
+    if (!token) {
+      setIsLoading(false);
+      return;
     }
-  });
 
-  const login = (email, role, name) => {
-    const normalizedEmail = normalizeEmail(email);
-    if (!normalizedEmail) return;
-    const defaultName = role === 'doctor' ? 'Dr. Smith' : 'Aarav Patel';
-    const userData = { email: normalizedEmail, role, name: name || defaultName };
+    setAuthToken(token);
+    api.get(ENDPOINTS.AUTH_ME)
+      .then(({ data }) => setUser(data.user))
+      .catch(() => {
+        sessionStorage.removeItem('access_token');
+        setAuthToken(null);
+      })
+      .finally(() => setIsLoading(false));
+  }, []);
 
-    setUser(userData);
-    localStorage.setItem('user', JSON.stringify(userData));
+  const acceptLogin = (data) => {
+    sessionStorage.setItem('access_token', data.access_token);
+    setAuthToken(data.access_token);
+    setUser(data.user);
+  };
+
+  const loginDoctor = async (email, password) => {
+    const { data } = await api.post(ENDPOINTS.DOCTOR_LOGIN, { email, password });
+    acceptLogin(data);
+  };
+
+  const loginPatient = async (firstName, lastName, visitCode) => {
+    const { data } = await api.post(ENDPOINTS.PATIENT_LOGIN, {
+      first_name: firstName,
+      last_name: lastName,
+      visit_code: visitCode,
+    });
+    acceptLogin(data);
   };
 
   const logout = () => {
     setUser(null);
-    localStorage.removeItem('user');
+    sessionStorage.removeItem('access_token');
+    setAuthToken(null);
   };
 
   return (
-    <AuthContext.Provider value={{ user, login, logout }}>
+    <AuthContext.Provider
+      value={{ user, loginDoctor, loginPatient, logout, isLoading }}
+    >
       {children}
     </AuthContext.Provider>
   );

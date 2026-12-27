@@ -3,20 +3,37 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { Activity, ArrowRight } from 'lucide-react';
 import doctorImage from '../assets/doctor-portrait.png';
+import { getErrorMessage } from '../services/api';
 
 export default function Login() {
-  const { login } = useAuth();
+  const { loginDoctor, loginPatient } = useAuth();
   const navigate = useNavigate();
   const [role, setRole] = useState('doctor');
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState('owakchaure994@gmail.com');
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [visitCode, setVisitCode] = useState('');
   const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleLogin = (event) => {
+  const handleLogin = async (event) => {
     event.preventDefault();
-    login(email, role, name);
-    if (role === 'doctor') navigate('/doctor/dashboard');
-    else navigate('/patient/dashboard');
+    setError('');
+    setIsSubmitting(true);
+    try {
+      if (role === 'doctor') {
+        await loginDoctor(email, password);
+        navigate('/doctor/dashboard');
+      } else {
+        await loginPatient(firstName, lastName, visitCode);
+        navigate('/patient/dashboard');
+      }
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -54,7 +71,10 @@ export default function Login() {
               <button
                 key={value}
                 type="button"
-                onClick={() => setRole(value)}
+                onClick={() => {
+                  setRole(value);
+                  setError('');
+                }}
                 className={`flex-1 rounded-full px-4 py-2.5 text-xs font-semibold transition-all duration-300 ${role === value ? 'bg-[#5B4EE4] text-white shadow-md' : 'text-[#94A3B8]'}`}
               >
                 {label}
@@ -63,46 +83,82 @@ export default function Login() {
           </div>
 
           <form className="space-y-5" onSubmit={handleLogin}>
-            {role === 'patient' ? (
-              <label className="block">
-                <span className="mb-2 block text-[10px] font-bold tracking-[0.16em] text-[#64748B]">FULL NAME</span>
-                <input
-                  type="text"
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. Aarav Patel"
-                  className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3.5 text-sm text-[#172033] outline-none transition-all duration-300 placeholder:text-[#CBD5E1] focus:border-[#5B4EE4] focus:ring-4 focus:ring-[#EEF2FF]"
-                />
-              </label>
-            ) : null}
-            <label className="block">
-              <span className="mb-2 block text-[10px] font-bold tracking-[0.16em] text-[#64748B]">WORK EMAIL</span>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@clinic.com"
-                className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3.5 text-sm text-[#172033] outline-none transition-all duration-300 placeholder:text-[#CBD5E1] focus:border-[#5B4EE4] focus:ring-4 focus:ring-[#EEF2FF]"
-              />
-            </label>
-            <label className="block">
-              <span className="mb-2 block text-[10px] font-bold tracking-[0.16em] text-[#64748B]">PASSWORD</span>
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter your password"
-                className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3.5 text-sm text-[#172033] outline-none transition-all duration-300 placeholder:text-[#CBD5E1] focus:border-[#5B4EE4] focus:ring-4 focus:ring-[#EEF2FF]"
-              />
-            </label>
+            {role === 'doctor' ? (
+              <>
+                <label className="block">
+                  <span className="mb-2 block text-[10px] font-bold tracking-[0.16em] text-[#64748B]">WORK EMAIL</span>
+                  <input
+                    type="email"
+                    required
+                    autoComplete="username"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@clinic.com"
+                    className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3.5 text-sm text-[#172033] outline-none transition-all duration-300 placeholder:text-[#CBD5E1] focus:border-[#5B4EE4] focus:ring-4 focus:ring-[#EEF2FF]"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-2 block text-[10px] font-bold tracking-[0.16em] text-[#64748B]">PASSWORD</span>
+                  <input
+                    type="password"
+                    required
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Enter your password"
+                    className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3.5 text-sm text-[#172033] outline-none transition-all duration-300 placeholder:text-[#CBD5E1] focus:border-[#5B4EE4] focus:ring-4 focus:ring-[#EEF2FF]"
+                  />
+                </label>
+              </>
+            ) : (
+              <>
+                <label className="block">
+                  <span className="mb-2 block text-[10px] font-bold tracking-[0.16em] text-[#64748B]">FIRST NAME</span>
+                  <input
+                    type="text"
+                    required
+                    autoComplete="given-name"
+                    value={firstName}
+                    onChange={(e) => setFirstName(e.target.value)}
+                    className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3.5 text-sm text-[#172033] outline-none transition-all duration-300 focus:border-[#5B4EE4] focus:ring-4 focus:ring-[#EEF2FF]"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-2 block text-[10px] font-bold tracking-[0.16em] text-[#64748B]">LAST NAME</span>
+                  <input
+                    type="text"
+                    required
+                    autoComplete="family-name"
+                    value={lastName}
+                    onChange={(e) => setLastName(e.target.value)}
+                    className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3.5 text-sm text-[#172033] outline-none transition-all duration-300 focus:border-[#5B4EE4] focus:ring-4 focus:ring-[#EEF2FF]"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-2 block text-[10px] font-bold tracking-[0.16em] text-[#64748B]">ONE-TIME VISIT CODE</span>
+                  <input
+                    type="text"
+                    required
+                    autoComplete="one-time-code"
+                    value={visitCode}
+                    onChange={(e) => setVisitCode(e.target.value)}
+                    placeholder="Provided by your clinic"
+                    className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3.5 text-sm text-[#172033] outline-none transition-all duration-300 placeholder:text-[#CBD5E1] focus:border-[#5B4EE4] focus:ring-4 focus:ring-[#EEF2FF]"
+                  />
+                </label>
+              </>
+            )}
+            {error && (
+              <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                {error}
+              </p>
+            )}
             <button
               type="submit"
-              className="group flex w-full items-center justify-center gap-2 rounded-full bg-[#5B4EE4] px-5 py-4 text-sm font-semibold text-white shadow-md transition-all duration-300 hover:-translate-y-0.5 hover:shadow-[0_0_25px_rgba(91,78,228,0.4)]"
+              disabled={isSubmitting}
+              className="group flex w-full items-center justify-center gap-2 rounded-full bg-[#5B4EE4] px-5 py-4 text-sm font-semibold text-white shadow-md transition-all duration-300 hover:-translate-y-0.5 hover:shadow-[0_0_25px_rgba(91,78,228,0.4)] disabled:cursor-not-allowed disabled:opacity-70"
             >
-              Enter workspace
+              {isSubmitting ? 'Signing in…' : 'Enter workspace'}
               <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1" />
             </button>
           </form>

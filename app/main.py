@@ -23,13 +23,16 @@ React static files (frontend/dist)  /api routes (consultations etc.)
 import os
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.routers.consultations import router as consultations_router
 from app.routers.api import router as api_router
+from app.routers.auth import router as auth_router
+from app.routers.patient import router as patient_router
+from app.auth import require_doctor
 
 # React dev server origins. Override with ALLOWED_ORIGINS (comma-separated)
 # for non-default environments.
@@ -60,8 +63,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(consultations_router)
-app.include_router(api_router)
+app.include_router(auth_router)
+app.include_router(consultations_router, dependencies=[Depends(require_doctor)])
+app.include_router(api_router, dependencies=[Depends(require_doctor)])
+app.include_router(patient_router)
 
 
 @app.get("/health")

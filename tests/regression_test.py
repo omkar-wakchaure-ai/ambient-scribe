@@ -23,6 +23,23 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(os.path.join(__file__, os.pardir))))
 
 SAMPLE = os.path.join("app", "pipeline", "sample_data", "sample_consultation.wav")
+_TEST_AUTH_SECRET = "regression-test-auth-secret-with-32-bytes"
+_TEST_AUTH_EMAIL = "doctor@example.test"
+_TEST_AUTH_HASH = None
+
+
+def _authenticated_test_client(app):
+    from fastapi.testclient import TestClient
+    from app.auth import create_access_token, hash_password
+
+    global _TEST_AUTH_HASH
+    if _TEST_AUTH_HASH is None:
+        _TEST_AUTH_HASH = hash_password("test-password-long-enough")
+    os.environ["DOCTOR_EMAIL"] = _TEST_AUTH_EMAIL
+    os.environ["DOCTOR_PASSWORD_HASH"] = _TEST_AUTH_HASH
+    os.environ["AUTH_SECRET_KEY"] = _TEST_AUTH_SECRET
+    token = create_access_token(_TEST_AUTH_EMAIL, _TEST_AUTH_SECRET)
+    return TestClient(app, headers={"Authorization": f"Bearer {token}"})
 
 
 # ----------------------------------------------------------------------
@@ -204,10 +221,9 @@ class TestPersonBClinical(unittest.TestCase):
 
 class TestPersonCApi(unittest.TestCase):
     def setUp(self):
-        from fastapi.testclient import TestClient
         from app.main import app
 
-        self.client = TestClient(app)
+        self.client = _authenticated_test_client(app)
 
     def test_status_and_health(self):
         r = self.client.get("/status")
@@ -237,11 +253,20 @@ class TestPersonCApi(unittest.TestCase):
             self.skipTest("sample audio missing")
         with open(SAMPLE, "rb") as f:
             data = f.read()
-        r = self.client.post(
-            "/consultations",
-            files={"file": ("sample.wav", data, "audio/wav")},
-            data={"patient_id": "patient-1", "appointment_id": "appt-1"},
-        )
+        with (
+            mock.patch("app.routers.api.create_in_progress_record"),
+            mock.patch("app.routers.api.persist_completed_record"),
+        ):
+            r = self.client.post(
+                "/consultations",
+                files={"file": ("sample.wav", data, "audio/wav")},
+                data={
+                    "patient_id": "patient-1",
+                    "appointment_id": "appt-1",
+                    "patient_first_name": "Test",
+                    "patient_last_name": "Patient",
+                },
+            )
         self.assertEqual(r.status_code, 200)
         body = r.json()
         job_id = body["job_id"]
@@ -294,10 +319,9 @@ def _make_completed_job():
 
 class TestReactContract(unittest.TestCase):
     def setUp(self):
-        from fastapi.testclient import TestClient
         from app.main import app
 
-        self.client = TestClient(app)
+        self.client = _authenticated_test_client(app)
 
     def test_unknown_job_404_on_all_react_routes(self):
         for path in (
@@ -376,10 +400,9 @@ class TestPatientIsolation(unittest.TestCase):
     """Patient scoping / voice-message isolation across API endpoints."""
 
     def setUp(self):
-        from fastapi.testclient import TestClient
         from app.main import app
 
-        self.client = TestClient(app)
+        self.client = _authenticated_test_client(app)
 
     def _make_completed_job(self, patient_id, appointment_id=None):
         from app.jobs.job_manager import job_manager

@@ -23,6 +23,32 @@ transcript, extraction, SOAP note, and action summary. Keep the MongoDB URI in
 `.env`, not in source code. Ensure the MongoDB service is running and reachable
 before processing a consultation.
 
+## Doctor authentication
+
+Clinical API routes require a signed bearer token. Clinicians use
+`POST /auth/doctor/login` and are verified against these backend environment
+variables:
+
+- `DOCTOR_EMAIL`: the doctor's login email.
+- `DOCTOR_PASSWORD_HASH`: a PBKDF2 hash, never the plaintext password.
+- `AUTH_SECRET_KEY`: a random signing secret of at least 32 characters.
+
+Generate a password hash in the activated virtual environment; the password is
+read without echoing:
+
+```powershell
+$env:DOCTOR_EMAIL = "owakchaure994@gmail.com"
+$env:AUTH_SECRET_KEY = python -c "import secrets; print(secrets.token_hex(32))"
+$env:DOCTOR_PASSWORD_HASH = python -m app.auth_password
+```
+
+Run the backend in that same terminal so it inherits the values. In production,
+set the three values in the hosting provider's secret/environment settings.
+Tokens expire after eight hours. Patients sign in with first name, last name,
+and the one-time visit code displayed to the clinician after saving a visit.
+The code is consumed on first login; the resulting patient token is limited to
+that patient's matching name key and patient ID.
+
 Gemini Helium handles audio transcription and speaker labels by default; Groq
 handles the clinical extraction and note generation. If Helium returns a
 temporary 503, the backend retries once with Gemini Neon. Set

@@ -5,6 +5,7 @@ Replaces the mocked A/B responses with the real integrations exposed by
 
 Routes:
     POST /consultations          - upload audio -> background job (full pipeline)
+    POST /consultations/{job_id}/complete - doctor saves a processed visit
     POST /transcript             - transcript text -> clinical extraction
     POST /soap-note              - extraction -> SOAP note
     POST /action-summary         - extraction -> action summary
@@ -14,6 +15,7 @@ Routes:
     GET  /transcript/{job_id}    - speaker-labelled transcript (completed job)
     GET  /soap-note/{job_id}     - SOAP note (completed job)
     GET  /action-summary/{job_id} - action summary (completed job)
+    GET  /patient/visits          - patient-scoped completed visit summaries
 """
 
 import os
@@ -21,8 +23,11 @@ from typing import Optional
 
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form
 
+from app.auth import generate_visit_code, hash_visit_code, normalize_patient_key
 from app.database import (
     DatabaseUnavailableError,
+    complete_patient_visit,
+    create_in_progress_record,
     get_persisted_record,
     list_patient_records,
     persist_completed_record,
@@ -76,6 +81,8 @@ async def create_consultation(
     language: str = Form(default=None),
     patient_id: str = Form(default=None),
     appointment_id: str = Form(default=None),
+    patient_first_name: str = Form(default=None),
+    patient_last_name: str = Form(default=None),
 ):
     """Upload an audio file and start the full A -> B pipeline in the
     background. The job is strictly bound to ``patient_id`` (and, when
@@ -90,6 +97,17 @@ async def create_consultation(
                 "bound to a patient."
             ),
         )
+    first_name = (patient_first_name or "").strip()
+    last_name = (patient_last_name or "").strip()
+    if not first_name or not last_name:
+        raise HTTPException(
+            status_code=400,
+            detail="Patient first and last names are required for visit records.",
+        )
+    try:
+        patient_key = normalize_patient_key(first_name, last_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     try:
         data = await file.read()
@@ -103,10 +121,23 @@ async def create_consultation(
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Upload failed: {exc}")
 
-    job_id, _ = job_manager.create_job(
+    job_id, job = job_manager.create_job(
         patient_id=patient_id.strip(),
         appointment_id=appointment_id.strip() if appointment_id else None,
+        patient_first_name=first_name,
+        patient_last_name=last_name,
+        patient_key=patient_key,
     )
+    try:
+        create_in_progress_record(job)
+    except DatabaseUnavailableError as exc:
+        cleanup(audio_path)
+        job_manager.update(
+            job_id,
+            status="failed",
+            error="Could not create the visit record in MongoDB.",
+        )
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     from app.services import pipeline_service
 
@@ -121,6 +152,33 @@ async def create_consultation(
         "status": "queued",
         "patient_id": patient_id.strip(),
         "appointment_id": appointment_id.strip() if appointment_id else None,
+        "patient_key": patient_key,
+    }
+
+
+@router.post("/consultations/{job_id}/complete")
+def complete_consultation(job_id: str):
+    """Mark a processed visit complete only after the doctor saves it."""
+    job = _get_job(job_id)
+    if job.get("status") != "completed":
+        raise HTTPException(
+            status_code=409,
+            detail="The consultation must finish processing before it can be saved.",
+        )
+
+    access_code = generate_visit_code()
+    try:
+        completed = complete_patient_visit(job_id, hash_visit_code(access_code))
+    except DatabaseUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if not completed:
+        raise HTTPException(status_code=404, detail="Visit record not found.")
+
+    job_manager.update(job_id, visit_status="completed")
+    return {
+        "job_id": job_id,
+        "status": "completed",
+        "patient_visit_code": access_code,
     }
 
 
@@ -326,7 +384,7 @@ def patient_consultations(patient_id: str):
                 job_id=job["job_id"],
                 patient_id=job.get("patient_id") or patient_id,
                 appointment_id=job.get("appointment_id"),
-                status=job["status"],
+                status=job.get("visit_status") or job["status"],
                 created_at=job.get("updated_at"),
                 transcript=result.get("transcript", []),
                 extraction=result.get("extraction"),
