@@ -31,6 +31,34 @@ const httpError = (status, message, technical) => {
   return err;
 };
 
+const formatDetail = (detail) => {
+  if (typeof detail === 'string') {
+    return detail;
+  }
+  if (Array.isArray(detail)) {
+    return detail
+      .map((item) => {
+        if (typeof item === 'string') {
+          return item;
+        }
+        if (!item || typeof item !== 'object') {
+          return '';
+        }
+        const location = Array.isArray(item.loc)
+          ? item.loc.filter((part) => part !== 'body').join('.')
+          : '';
+        const message = typeof item.msg === 'string' ? item.msg : '';
+        return [location, message].filter(Boolean).join(': ');
+      })
+      .filter(Boolean)
+      .join('; ');
+  }
+  if (detail && typeof detail === 'object' && typeof detail.message === 'string') {
+    return detail.message;
+  }
+  return '';
+};
+
 export const getErrorMessage = (err) => {
   if (err && err.isAxiosError) {
     if (!err.response) {
@@ -40,7 +68,7 @@ export const getErrorMessage = (err) => {
       return 'Backend is offline. Make sure the FastAPI server is running on port 8000.';
     }
     const { status, data } = err.response;
-    const detail = data && data.detail ? data.detail : '';
+    const detail = formatDetail(data && data.detail);
     switch (status) {
       case 404:
         return `Not found: ${detail || 'the requested resource does not exist.'}`;

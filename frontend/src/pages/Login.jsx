@@ -139,6 +139,8 @@ export default function Login() {
                   <input
                     type="text"
                     required
+                    minLength={12}
+                    maxLength={32}
                     autoComplete="one-time-code"
                     value={visitCode}
                     onChange={(e) => setVisitCode(e.target.value)}
