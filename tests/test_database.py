@@ -7,6 +7,50 @@ from app.jobs.job_manager import JobManager
 
 
 class TestConsultationRecordPersistence(unittest.TestCase):
+    def test_create_patient_record_persists_normalized_identity(self):
+        inserted_documents = []
+        with (
+            mock.patch.object(database, "MONGODB_URI", "mongodb://test"),
+            mock.patch.object(database, "patients_collection") as collection,
+        ):
+            collection.insert_one.side_effect = lambda document: inserted_documents.append(
+                dict(document)
+            )
+            patient = database.create_patient_record(
+                "  Maya ",
+                " Patel ",
+                age=34,
+                gender=" female ",
+                phone=" 555-0100 ",
+            )
+
+        inserted = inserted_documents[0]
+        self.assertEqual(inserted["_id"], patient["patient_id"])
+        self.assertEqual(patient["first_name"], "Maya")
+        self.assertEqual(patient["last_name"], "Patel")
+        self.assertEqual(patient["full_name"], "Maya Patel")
+        self.assertEqual(patient["patient_key"], "maya_patel")
+        self.assertEqual(patient["age"], 34)
+        self.assertEqual(patient["gender"], "female")
+        self.assertEqual(patient["phone"], "555-0100")
+        self.assertNotIn("_id", patient)
+
+    def test_saved_patients_are_sorted_newest_first_without_mongo_id(self):
+        patients = [{"patient_id": "patient-1"}]
+        cursor = mock.Mock()
+        cursor.sort.return_value = patients
+
+        with (
+            mock.patch.object(database, "MONGODB_URI", "mongodb://test"),
+            mock.patch.object(database, "patients_collection") as collection,
+        ):
+            collection.find.return_value = cursor
+            result = database.list_saved_patients()
+
+        self.assertEqual(result, patients)
+        collection.find.assert_called_once_with({}, {"_id": 0})
+        cursor.sort.assert_called_once_with("created_at", -1)
+
     def test_create_record_starts_in_progress_with_patient_key(self):
         job = {
             "job_id": "job-new",

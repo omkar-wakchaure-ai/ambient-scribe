@@ -1,6 +1,7 @@
 export const ENDPOINTS = {
   DOCTOR_LOGIN: '/auth/doctor/login',
   PATIENT_LOGIN: '/auth/patient/login',
+  PATIENTS: '/patients',
   AUTH_ME: '/auth/me',
   STATUS: '/status',
   CONSULTATIONS: '/consultations',

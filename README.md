@@ -21,7 +21,9 @@ their SRV connection URI. Completed consultations are stored in the
 `ambient_scribe_db.records` collection with patient and appointment IDs,
 transcript, extraction, SOAP note, and action summary. Keep the MongoDB URI in
 `.env`, not in source code. Ensure the MongoDB service is running and reachable
-before processing a consultation.
+before processing a consultation. Clinician-created patient demographics are
+stored separately in `ambient_scribe_db.patients`; the protected `GET /patients`
+and `POST /patients` endpoints power the dashboard's saved-patient list.
 
 ## Doctor authentication
 

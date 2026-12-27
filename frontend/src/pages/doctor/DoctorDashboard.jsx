@@ -1,9 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Activity, Clock, Users, FileText, LogOut } from 'lucide-react';
+import { Activity, Clock, Users, FileText, LogOut, Plus, X } from 'lucide-react';
 import AppointmentCard from '../../components/doctor/AppointmentCard';
 import { useAuth } from '../../context/AuthContext'; // Import the auth context
 import { normalizePatientId } from '../../services/patientStore';
+import { createPatient, fetchPatients } from '../../services/patientApi';
+import { getErrorMessage } from '../../services/api';
 
 // Ensure you save the new generated image in this location
 import glassStethoscopeImg from '../../assets/glass-stethoscope.png';
@@ -12,6 +14,19 @@ export default function DoctorDashboard() {
   const navigate = useNavigate();
   const { user, logout } = useAuth(); // Get the logout function
   const [isDropdownOpen, setIsDropdownOpen] = useState(false); // State for the dropdown
+  const [savedPatients, setSavedPatients] = useState([]);
+  const [patientsLoading, setPatientsLoading] = useState(true);
+  const [patientsError, setPatientsError] = useState('');
+  const [isPatientModalOpen, setIsPatientModalOpen] = useState(false);
+  const [isSavingPatient, setIsSavingPatient] = useState(false);
+  const [patientFormError, setPatientFormError] = useState('');
+  const [patientForm, setPatientForm] = useState({
+    first_name: '',
+    last_name: '',
+    age: '',
+    gender: '',
+    phone: '',
+  });
 
   const readAppointments = () => {
     const storedAppointments = localStorage.getItem('demo_appointments');
@@ -59,6 +74,23 @@ export default function DoctorDashboard() {
   const [appointments, setAppointments] = useState(readAppointments);
   const [completedCount, setCompletedCount] = useState(readCompletedCount);
 
+  const loadPatients = useCallback(async () => {
+    setPatientsLoading(true);
+    setPatientsError('');
+    try {
+      const patients = await fetchPatients();
+      setSavedPatients(Array.isArray(patients) ? patients : []);
+    } catch (error) {
+      setPatientsError(getErrorMessage(error));
+    } finally {
+      setPatientsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadPatients();
+  }, [loadPatients]);
+
   useEffect(() => {
     const refreshDashboard = () => {
       setAppointments(readAppointments());
@@ -90,6 +122,53 @@ export default function DoctorDashboard() {
   const handleLogout = () => {
     logout();
     navigate('/');
+  };
+
+  const handleCreatePatient = async (event) => {
+    event.preventDefault();
+    setPatientFormError('');
+    setIsSavingPatient(true);
+    try {
+      const patient = await createPatient({
+        first_name: patientForm.first_name.trim(),
+        last_name: patientForm.last_name.trim(),
+        age: patientForm.age === '' ? null : Number(patientForm.age),
+        gender: patientForm.gender.trim() || null,
+        phone: patientForm.phone.trim() || null,
+      });
+      setSavedPatients((current) => [
+        patient,
+        ...current.filter((saved) => saved.patient_id !== patient.patient_id),
+      ]);
+      setPatientForm({
+        first_name: '',
+        last_name: '',
+        age: '',
+        gender: '',
+        phone: '',
+      });
+      setIsPatientModalOpen(false);
+      await loadPatients();
+    } catch (error) {
+      setPatientFormError(getErrorMessage(error));
+    } finally {
+      setIsSavingPatient(false);
+    }
+  };
+
+  const startPatientConsultation = (patient) => {
+    navigate('/doctor/consultation', {
+      state: {
+        patient: {
+          ...patient,
+          id: patient.patient_id,
+          patientId: patient.patient_id,
+          patientName: patient.full_name,
+          patientFirstName: patient.first_name,
+          patientLastName: patient.last_name,
+        },
+      },
+    });
   };
 
   return (
@@ -196,6 +275,67 @@ export default function DoctorDashboard() {
           </div>
         </div>
 
+        <section className="mt-10">
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="text-xl font-bold text-[#172033]">Saved patients</h2>
+              <p className="mt-1 text-sm text-[#64748B]">Patient records saved to your clinic database.</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setPatientFormError('');
+                setIsPatientModalOpen(true);
+              }}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#4F46E5] px-4 py-3 text-sm font-bold text-white shadow-md transition hover:bg-[#4338CA]"
+            >
+              <Plus className="h-4 w-4" />
+              Add New Patient
+            </button>
+          </div>
+          {patientsError && (
+            <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+              <span>{patientsError}</span>
+              <button type="button" onClick={loadPatients} className="font-bold underline">Retry</button>
+            </div>
+          )}
+          {patientsLoading ? (
+            <p className="rounded-2xl bg-white/80 p-6 text-sm text-[#64748B]">Loading saved patients...</p>
+          ) : savedPatients.length === 0 ? (
+            <div className="rounded-2xl border border-white bg-white/80 p-8 text-center shadow-sm">
+              <p className="text-sm font-medium text-[#64748B]">No saved patients yet.</p>
+              <p className="mt-1 text-xs text-[#94A3B8]">Add a patient to start and save a consultation.</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {savedPatients.map((patient) => (
+                <article key={patient.patient_id} className="rounded-2xl border border-white bg-white/90 p-5 shadow-sm">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h3 className="font-bold text-[#172033]">{patient.full_name}</h3>
+                      <p className="mt-1 text-xs text-[#64748B]">
+                        {[patient.age != null ? `Age ${patient.age}` : '', patient.gender, patient.phone]
+                          .filter(Boolean)
+                          .join(' · ') || 'No optional details added'}
+                      </p>
+                    </div>
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EEF2FF] font-bold text-[#4F46E5]">
+                      {getInitials(patient.full_name)}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => startPatientConsultation(patient)}
+                    className="mt-5 w-full rounded-xl border border-[#E0E7FF] bg-[#F5F7FF] px-4 py-2.5 text-sm font-bold text-[#4F46E5] transition hover:bg-[#EEF2FF]"
+                  >
+                    Start consultation
+                  </button>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+
         {/* Appointments */}
         <div className="mt-10">
           <h2 className="text-xl font-bold text-[#172033] mb-6">Upcoming Appointments</h2>
@@ -215,6 +355,126 @@ export default function DoctorDashboard() {
           )}
         </div>
       </div>
+
+      {isPatientModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4 backdrop-blur-sm"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !isSavingPatient) {
+              setIsPatientModalOpen(false);
+            }
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="add-patient-title"
+            className="my-auto w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl sm:p-8"
+          >
+            <div className="mb-6 flex items-start justify-between gap-4">
+              <div>
+                <h2 id="add-patient-title" className="text-xl font-extrabold text-[#172033]">Add New Patient</h2>
+                <p className="mt-1 text-sm text-[#64748B]">First and last name are required.</p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close dialog"
+                disabled={isSavingPatient}
+                onClick={() => setIsPatientModalOpen(false)}
+                className="rounded-lg p-2 text-[#64748B] transition hover:bg-slate-100 disabled:opacity-50"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <form onSubmit={handleCreatePatient} className="space-y-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <label className="block">
+                  <span className="mb-1.5 block text-sm font-semibold text-[#334155]">First name *</span>
+                  <input
+                    required
+                    maxLength={100}
+                    value={patientForm.first_name}
+                    onChange={(event) => setPatientForm((current) => ({ ...current, first_name: event.target.value }))}
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-3 text-sm outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1.5 block text-sm font-semibold text-[#334155]">Last name *</span>
+                  <input
+                    required
+                    maxLength={100}
+                    value={patientForm.last_name}
+                    onChange={(event) => setPatientForm((current) => ({ ...current, last_name: event.target.value }))}
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-3 text-sm outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100"
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <label className="block">
+                  <span className="mb-1.5 block text-sm font-semibold text-[#334155]">Age</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={130}
+                    step={1}
+                    value={patientForm.age}
+                    onChange={(event) => setPatientForm((current) => ({ ...current, age: event.target.value }))}
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-3 text-sm outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1.5 block text-sm font-semibold text-[#334155]">Gender</span>
+                  <select
+                    value={patientForm.gender}
+                    onChange={(event) => setPatientForm((current) => ({ ...current, gender: event.target.value }))}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100"
+                  >
+                    <option value="">Not specified</option>
+                    <option value="female">Female</option>
+                    <option value="male">Male</option>
+                    <option value="nonbinary">Non-binary</option>
+                    <option value="other">Other</option>
+                    <option value="prefer_not_to_say">Prefer not to say</option>
+                  </select>
+                </label>
+              </div>
+              <label className="block">
+                <span className="mb-1.5 block text-sm font-semibold text-[#334155]">Phone</span>
+                <input
+                  type="tel"
+                  maxLength={32}
+                  autoComplete="tel"
+                  value={patientForm.phone}
+                  onChange={(event) => setPatientForm((current) => ({ ...current, phone: event.target.value }))}
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-3 text-sm outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100"
+                />
+              </label>
+              {patientFormError && (
+                <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                  {patientFormError}
+                </p>
+              )}
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  disabled={isSavingPatient}
+                  onClick={() => setIsPatientModalOpen(false)}
+                  className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-600 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingPatient}
+                  className="rounded-xl bg-[#4F46E5] px-5 py-2.5 text-sm font-bold text-white transition hover:bg-[#4338CA] disabled:cursor-wait disabled:opacity-60"
+                >
+                  {isSavingPatient ? 'Saving...' : 'Save Patient'}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
 
       {/* ========================================= */}
       {/* CUSTOM ANIMATION STYLES                   */}

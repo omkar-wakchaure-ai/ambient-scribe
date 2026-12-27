@@ -1,4 +1,5 @@
 import pytest
+from unittest import mock
 from fastapi.testclient import TestClient
 
 from app.auth import (
@@ -62,6 +63,74 @@ def test_login_issues_token_and_protected_routes_require_it(monkeypatch):
     assert client.get(
         "/auth/me", headers={"Authorization": f"Bearer {tampered_token}"}
     ).status_code == 401
+
+
+def test_patient_registry_is_restricted_to_clinicians(monkeypatch):
+    from app.routers import patients as patients_router
+
+    email = "doctor@example.test"
+    secret = "patient-registry-test-secret-longer-than-32-bytes"
+    monkeypatch.setenv("DOCTOR_EMAIL", email)
+    monkeypatch.setenv("DOCTOR_PASSWORD_HASH", hash_password("test-password-long-enough"))
+    monkeypatch.setenv("AUTH_SECRET_KEY", secret)
+
+    patient_record = {
+        "patient_id": "patient-17",
+        "first_name": "Maya",
+        "last_name": "Patel",
+        "full_name": "Maya Patel",
+        "patient_key": "maya_patel",
+        "age": 34,
+        "gender": "female",
+        "phone": None,
+        "created_at": 123.0,
+    }
+    create_record = mock.Mock(return_value=patient_record)
+    list_records = mock.Mock(return_value=[patient_record])
+    monkeypatch.setattr(patients_router, "create_patient_record", create_record)
+    monkeypatch.setattr(patients_router, "list_saved_patients", list_records)
+
+    client = TestClient(app)
+    assert client.get("/patients").status_code == 401
+
+    patient_token = create_access_token(
+        "maya_patel",
+        secret,
+        role="patient",
+        patient_key="maya_patel",
+        patient_id="patient-17",
+    )
+    assert client.get(
+        "/patients", headers={"Authorization": f"Bearer {patient_token}"}
+    ).status_code == 403
+
+    doctor_token = create_access_token(email, secret)
+    headers = {"Authorization": f"Bearer {doctor_token}"}
+    created = client.post(
+        "/patients",
+        headers=headers,
+        json={
+            "first_name": " Maya ",
+            "last_name": " Patel ",
+            "age": 34,
+            "gender": "female",
+            "phone": "",
+        },
+    )
+    assert created.status_code == 201
+    assert created.json() == patient_record
+    create_record.assert_called_once_with(
+        first_name="Maya",
+        last_name="Patel",
+        age=34,
+        gender="female",
+        phone="",
+    )
+
+    listed = client.get("/patients", headers=headers)
+    assert listed.status_code == 200
+    assert listed.json() == [patient_record]
+    list_records.assert_called_once_with()
 
 
 def test_patient_visit_code_scopes_token_and_results(monkeypatch):

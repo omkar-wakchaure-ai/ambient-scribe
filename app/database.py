@@ -3,11 +3,13 @@
 import os
 import time
 from typing import Optional
+from uuid import uuid4
 
 from fastapi.encoders import jsonable_encoder
 from pymongo import MongoClient, ReturnDocument
 from pymongo.errors import PyMongoError
 
+from app.auth import normalize_patient_key
 from app.config import load_env
 
 load_env()
@@ -22,6 +24,7 @@ client = MongoClient(
 )
 db = client["ambient_scribe_db"]
 records_collection = db["records"]
+patients_collection = db["patients"]
 
 
 class DatabaseUnavailableError(RuntimeError):
@@ -33,6 +36,53 @@ def _require_mongodb() -> None:
         raise DatabaseUnavailableError(
             "MONGODB_URI is not configured; consultation records cannot be stored."
         )
+
+
+def create_patient_record(
+    first_name: str,
+    last_name: str,
+    age: Optional[int] = None,
+    gender: Optional[str] = None,
+    phone: Optional[str] = None,
+) -> dict:
+    """Create a patient record with a stable id for linked consultations."""
+    _require_mongodb()
+    first = first_name.strip()
+    last = last_name.strip()
+    patient_id = str(uuid4())
+    document = {
+        "_id": patient_id,
+        "patient_id": patient_id,
+        "first_name": first,
+        "last_name": last,
+        "full_name": f"{first} {last}",
+        "patient_key": normalize_patient_key(first, last),
+        "age": age,
+        "gender": gender.strip() or None if gender else None,
+        "phone": phone.strip() or None if phone else None,
+        "created_at": time.time(),
+    }
+    try:
+        patients_collection.insert_one(document)
+    except PyMongoError as exc:
+        raise DatabaseUnavailableError(
+            "Could not create the patient record in MongoDB."
+        ) from exc
+    document.pop("_id", None)
+    return document
+
+
+def list_saved_patients() -> list[dict]:
+    """Return saved patients newest first without exposing Mongo's _id."""
+    _require_mongodb()
+    try:
+        return list(
+            patients_collection.find({}, {"_id": 0}).sort("created_at", -1)
+        )
+    except PyMongoError as exc:
+        raise DatabaseUnavailableError(
+            "Could not read patient records from MongoDB."
+        ) from exc
 
 
 def create_in_progress_record(job: dict) -> None:
