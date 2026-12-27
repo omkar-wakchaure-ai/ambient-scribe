@@ -36,6 +36,7 @@ from app.routers.api import router as api_router
 _default_origins = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
+    "https://ambient-scribe-f6kw.vercel.app",
 ]
 _allowed_origins = [
     o.strip()
@@ -53,7 +54,8 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_allowed_origins,
-    allow_credentials=False,
+    allow_origin_regex=r"https://.*\.vercel\.app",
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
