@@ -1,10 +1,13 @@
 import axios from 'axios';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
+const API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL ||
+  (import.meta.env.PROD
+    ? 'https://ambient-scribe.onrender.com'
+    : 'http://127.0.0.1:8000');
 
 // Centralized axios instance for the FastAPI backend.
-// Override the base URL at build/dev time with:
-//   VITE_API_BASE_URL=http://127.0.0.1:8000
+// Override the base URL at build/dev time with VITE_API_BASE_URL.
 const api = axios.create({
   baseURL: API_BASE_URL,
   headers: {
