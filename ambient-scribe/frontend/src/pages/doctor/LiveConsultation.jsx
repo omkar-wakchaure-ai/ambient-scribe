@@ -38,6 +38,20 @@ export default function LiveConsultation() {
   const location = useLocation();
   const currentPatient = location.state?.patient ?? null;
   const activePatientName = currentPatient?.patientName || 'Aarav Patel';
+  const [unassignedPatientId] = useState(() => (
+    `visit-${window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`}`
+  ));
+  const patientId = String(
+    [
+      currentPatient?.patientId,
+      currentPatient?.id,
+      currentPatient?._id,
+      currentPatient?.patient_id,
+      currentPatient?.patientEmail,
+      unassignedPatientId,
+    ].find((candidate) => candidate != null && String(candidate).trim())
+  ).trim().toLowerCase();
+  const appointmentId = currentPatient?.id != null ? String(currentPatient.id) : patientId;
   const {
     status,
     setStatus,
@@ -90,7 +104,7 @@ export default function LiveConsultation() {
     setStatus('uploading');
     setIsUploading(true);
     try {
-      const uploaded = await createConsultation(audioFile, language);
+      const uploaded = await createConsultation(audioFile, language, patientId, appointmentId);
       const id = uploaded.job_id;
       setJobId(id);
       setProgress({ step: 'Processing audio', percent: 1 });
@@ -102,7 +116,7 @@ export default function LiveConsultation() {
           percent: statusUpdate.progress || 0,
         });
         setStatus(statusUpdate.status === 'failed' ? 'error' : 'processing');
-      });
+      }, patientId);
 
       if (job.status === 'failed') {
         setStatus('error');
@@ -113,9 +127,9 @@ export default function LiveConsultation() {
       setProgress({ step: 'Completed', percent: 100 });
 
       const [transcript, soapNote, actions] = await Promise.all([
-        fetchTranscript(id),
-        fetchSoapNote(id),
-        fetchActionSummary(id),
+        fetchTranscript(id, patientId),
+        fetchSoapNote(id, patientId),
+        fetchActionSummary(id, patientId),
       ]);
 
       setClinicalData({

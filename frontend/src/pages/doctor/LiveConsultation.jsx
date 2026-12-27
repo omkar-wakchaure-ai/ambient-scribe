@@ -48,9 +48,14 @@ export default function LiveConsultation() {
   // Every voice submission/report is bound to this patient id so one
   // patient's data never leaks into another patient's session.
   const patientId = normalizePatientId(
-    currentPatient?.patientId ||
-    currentPatient?.patientEmail ||
-    (currentPatient?.id != null ? `patient-${currentPatient.id}` : unassignedPatientId)
+    [
+      currentPatient?.patientId,
+      currentPatient?.id,
+      currentPatient?._id,
+      currentPatient?.patient_id,
+      currentPatient?.patientEmail,
+      unassignedPatientId,
+    ].find((candidate) => candidate != null && String(candidate).trim())
   );
   const appointmentId = currentPatient?.id != null ? String(currentPatient.id) : patientId;
   const {

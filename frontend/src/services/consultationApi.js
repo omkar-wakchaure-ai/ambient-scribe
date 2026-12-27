@@ -9,10 +9,15 @@ export const checkBackendStatus = async () => {
 // Upload audio and create a background consultation job, strictly bound to
 // the supplied patient_id so results can never leak across patients.
 export const createConsultation = async (file, language, patientId, appointmentId) => {
+  const normalizedPatientId = patientId == null ? '' : String(patientId).trim();
+  if (!normalizedPatientId) {
+    throw new Error('A patient must be selected before submitting a consultation.');
+  }
+
   const formData = new FormData();
   formData.append('file', file);
   if (language) formData.append('language', language);
-  if (patientId) formData.append('patient_id', patientId);
+  formData.append('patient_id', normalizedPatientId);
   if (appointmentId) formData.append('appointment_id', appointmentId);
 
   const response = await api.post(ENDPOINTS.CONSULTATIONS, formData, {
